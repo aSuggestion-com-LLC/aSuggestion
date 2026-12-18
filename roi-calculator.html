@@ -134,7 +134,7 @@
 
   <section class="card" id="sec-you">
     <h2>About you</h2>
-    <p class="hint">Both fields are required. We use them to follow up on your feedback, and we email you a copy of your results when you press Send my results.</p>
+    <p class="hint">Both fields are required. We use them to follow up on your feedback, and we email you a copy of your results, with a PDF attached, when you press Send my results.</p>
     <div class="field stack"><label for="yourname">Your name <span class="req" aria-hidden="true">*</span></label><input type="text" id="yourname" name="name" autocomplete="name" maxlength="120" required aria-required="true"><p class="errtext" id="err-name" hidden>Please enter your name.</p></div>
     <div class="field stack"><label for="youremail">Your email address <span class="req" aria-hidden="true">*</span></label><input type="email" id="youremail" name="email" autocomplete="email" maxlength="254" required aria-required="true"><p class="errtext" id="err-email" hidden>Please enter a valid email address.</p></div>
     <p class="locked-note" id="locked-note" role="status">Enter your name and email address above to unlock the calculator.</p>
@@ -457,10 +457,21 @@
       body.set("website", document.getElementById("website").value); body.set("results", resultsText());
       fetch(ENDPOINT, { method: "POST", body: body })
         .then(function(r){ if (!r.ok) { throw new Error("bad status " + r.status); } return r.json(); })
-        .then(function(){ show("Thank you. Your results were sent to the aSuggestion team, and a copy is on its way to your email address.", "ok"); send.disabled = false; })
+        .then(function(){ show("Thank you. Your results were sent to the aSuggestion team, and a copy with a PDF is on its way to your email address.", "ok"); send.disabled = false; })
         .catch(function(){ show("Sorry, that did not send. Please try again in a minute, or use \"Talk to us about these numbers\".", "err"); send.disabled = false; });
     });
     [nameEl, emailEl].forEach(function(el){ el.addEventListener("input", function(){ el.classList.remove("bad"); document.getElementById(el === nameEl ? "err-name" : "err-email").hidden = true; }); });
+  })();
+
+  // Lets the aSuggestion team know, once per visit, that this page was opened (the server function api/roi-view.js
+  // passes it on). Skipped for browsers that send the Global Privacy Control signal. Never shows anything or blocks the page.
+  (function(){
+    try {
+      if (navigator.globalPrivacyControl || sessionStorage.getItem("roiSeen")) { return; }
+      sessionStorage.setItem("roiSeen", "1");
+      fetch("/api/roi-view", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ referrer: document.referrer || "" }), keepalive: true }).catch(function(){});
+    } catch (e) { /* nothing to do */ }
   })();
 </script>
 </body>
