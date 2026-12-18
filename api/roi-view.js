@@ -21,15 +21,24 @@ module.exports = async function handler(req, res) {
     const secret = process.env.ROI_VIEW_SECRET;
     if (req.method === "POST" && secret && ALLOWED_ORIGINS.includes(header(req, "origin"))) {
       const body = typeof req.body === "object" && req.body ? req.body : {};
-      const ip = (header(req, "x-forwarded-for").split(",")[0] || header(req, "x-real-ip")).trim();
+      // asuggestion.com sits behind Cloudflare, so Vercel's own address and place headers describe the Cloudflare server,
+      // not the visitor. Cloudflare passes the real address (cf-connecting-ip) and its own place guess (cf-ip*).
+      const viaCloudflare = Boolean(header(req, "cf-connecting-ip"));
+      const ip = (header(req, "cf-connecting-ip") || header(req, "x-forwarded-for").split(",")[0] ||
+                  header(req, "x-real-ip")).trim();
+      const place = viaCloudflare
+        ? { city: decoded(header(req, "cf-ipcity")), region: header(req, "cf-region-code") || header(req, "cf-region"),
+            country: header(req, "cf-ipcountry") }
+        : { city: decoded(header(req, "x-vercel-ip-city")), region: header(req, "x-vercel-ip-country-region"),
+            country: header(req, "x-vercel-ip-country") };
       await fetch(APP_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Roi-View-Secret": secret },
         body: JSON.stringify({
           ip,
-          city: decoded(header(req, "x-vercel-ip-city")),
-          region: header(req, "x-vercel-ip-country-region"),
-          country: header(req, "x-vercel-ip-country"),
+          city: place.city,
+          region: place.region,
+          country: place.country,
           user_agent: header(req, "user-agent"),
           referrer: String(body.referrer || "").slice(0, 200)
         }),
