@@ -436,7 +436,7 @@
     var grid = document.querySelector(".grid"), note = document.getElementById("locked-note");
     var youCard = document.getElementById("sec-you");
     function detailsOk(){
-      return nameEl.value.trim().length > 0 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailEl.value.trim());
+      return nameEl.value.trim().length > 0 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailEl.value.trim()) && emailEl.checkValidity();
     }
     function applyLock(){
       var ok = detailsOk();
@@ -468,9 +468,13 @@
     var PROGRESS = "https://app.asuggestion.com/roi_progress";
     var visitId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
       : "v-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+    // The same visit across a reload in this tab, so pressing Send later cancels the earlier snapshot.
+    try { visitId = sessionStorage.getItem("roiVisit") || visitId; sessionStorage.setItem("roiVisit", visitId); } catch (e) {}
     var sent = false, started = Date.now(), activeMs = 0, visibleSince = document.hidden ? null : Date.now();
     var touched = [], actions = [], lastSignature = "", quietTimer = null, visits = 1;
-    try { visits = (parseInt(localStorage.getItem("roiVisits"), 10) || 0) + 1; localStorage.setItem("roiVisits", visits); } catch (e) {}
+    try {
+      if (!navigator.globalPrivacyControl) { visits = (parseInt(localStorage.getItem("roiVisits"), 10) || 0) + 1; localStorage.setItem("roiVisits", visits); }
+    } catch (e) {}
     var fields = document.querySelectorAll("main input[type=number], main input[type=checkbox]");
 
     function addOnce(list, item){ if (list.indexOf(item) === -1) { list.push(item); } }
@@ -501,8 +505,9 @@
     function report(leaving){
       if (sent || navigator.globalPrivacyControl || !detailsOk()) { return; }
       var s = summary();
-      if (!leaving && s.key === lastSignature) { return; }
-      lastSignature = s.key;
+      var signature = [nameEl.value.trim(), emailEl.value.trim(), s.key].join("\n");
+      if (!leaving && signature === lastSignature) { return; }
+      lastSignature = signature;
       var body = new URLSearchParams();
       body.set("visit", visitId); body.set("roi_name", nameEl.value.trim()); body.set("email", emailEl.value.trim());
       body.set("website", document.getElementById("website").value); body.set("roi_summary", s.text);
@@ -534,6 +539,8 @@
       } else { visibleSince = Date.now(); }
     });
     window.addEventListener("pagehide", function(){ report(true); });
+    // While the page is being looked at, keep postponing the report so it isn't sent half way through.
+    setInterval(function(){ if (!document.hidden) { report(true); } }, 5 * 60 * 1000);
 
     [nameEl, emailEl].forEach(function(el){ el.addEventListener("input", quietSoon); });
     [nameEl, emailEl].forEach(function(el){ el.addEventListener("input", function(){ el.classList.remove("bad"); document.getElementById(el === nameEl ? "err-name" : "err-email").hidden = true; }); });
