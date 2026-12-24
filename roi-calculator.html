@@ -137,6 +137,7 @@
     <p class="hint">Both fields are required. We use them to follow up on your feedback, and we email you a copy of your results, with a PDF attached, when you press Send my results.</p>
     <div class="field stack"><label for="yourname">Your name <span class="req" aria-hidden="true">*</span></label><input type="text" id="yourname" name="name" autocomplete="name" maxlength="120" required aria-required="true"><p class="errtext" id="err-name" hidden>Please enter your name.</p></div>
     <div class="field stack"><label for="youremail">Your email address <span class="req" aria-hidden="true">*</span></label><input type="email" id="youremail" name="email" autocomplete="email" maxlength="254" required aria-required="true"><p class="errtext" id="err-email" hidden>Please enter a valid email address.</p></div>
+    <p class="hint">We save what you enter as you go, so we can follow up even if you don't press Send. We email you only if you press Send my results.</p>
     <p class="locked-note" id="locked-note" role="status">Enter your name and email address above to unlock the calculator.</p>
     <div class="hp" aria-hidden="true"><label for="website">Website</label><input type="text" id="website" name="website" tabindex="-1" autocomplete="off"></div>
   </section>
@@ -455,11 +456,86 @@
       var body = new URLSearchParams();
       body.set("name", nameEl.value.trim()); body.set("email", emailEl.value.trim());
       body.set("website", document.getElementById("website").value); body.set("results", resultsText());
+      body.set("visit", visitId);
       fetch(ENDPOINT, { method: "POST", body: body })
         .then(function(r){ if (!r.ok) { throw new Error("bad status " + r.status); } return r.json(); })
-        .then(function(){ show("Thank you. Your results were sent to the aSuggestion team, and a copy with a PDF is on its way to your email address.", "ok"); send.disabled = false; })
+        .then(function(){ sent = true; show("Thank you. Your results were sent to the aSuggestion team, and a copy with a PDF is on its way to your email address.", "ok"); send.disabled = false; })
         .catch(function(){ show("Sorry, that did not send. Please try again in a minute, or use \"Talk to us about these numbers\".", "err"); send.disabled = false; });
     });
+    // Partial visits (the notice under the name and email says so). Sent when the page is left or goes quiet; the app
+    // waits, and emails the team only if "Send my results" is never pressed. Nothing for browsers that send the Global
+    // Privacy Control signal. No keystrokes or mouse movements are recorded.
+    var PROGRESS = "https://app.asuggestion.com/roi_progress";
+    var visitId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : "v-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+    var sent = false, started = Date.now(), activeMs = 0, visibleSince = document.hidden ? null : Date.now();
+    var touched = [], actions = [], lastSignature = "", quietTimer = null, visits = 1;
+    try { visits = (parseInt(localStorage.getItem("roiVisits"), 10) || 0) + 1; localStorage.setItem("roiVisits", visits); } catch (e) {}
+    var fields = document.querySelectorAll("main input[type=number], main input[type=checkbox]");
+
+    function addOnce(list, item){ if (list.indexOf(item) === -1) { list.push(item); } }
+    function shown(el, value){ return el.type === "checkbox" ? (value ? "Yes" : "No") : (value === "" ? "(blank)" : value); }
+    function activeSeconds(){ return Math.round((activeMs + (visibleSince ? Date.now() - visibleSince : 0)) / 1000); }
+    function minutes(s){ return Math.floor(s / 60) + " min " + (s % 60) + " sec"; }
+    function referrer(){ try { return document.referrer ? new URL(document.referrer).hostname : "direct or unknown"; } catch (e) { return "unknown"; } }
+
+    function summary(){
+      var changed = [], looked = [];
+      fields.forEach(function(el){
+        var box = el.type === "checkbox";
+        var was = box ? el.defaultChecked : el.defaultValue, now = box ? el.checked : el.value;
+        if (was !== now) { changed.push("- " + label(el) + ": " + shown(el, was) + " -> " + shown(el, now)); }
+        else if (touched.indexOf(el) !== -1) { looked.push("- " + label(el) + " (" + shown(el, now) + ")"); }
+      });
+      var out = ["Status: " + (changed.length ? "Partial (changed " + changed.length + " of " + fields.length + " fields)" : "Opened (no numbers changed)"),
+        "Buttons used: " + (actions.length ? actions.join(", ") : "none"),
+        "Device: " + (window.matchMedia("(max-width: 700px)").matches ? "phone" : "computer or tablet"),
+        "Came from: " + referrer(), "Visit number on this browser: " + visits];
+      if (changed.length) { out.push("", "CHANGED (stock number -> theirs)"); out = out.concat(changed); }
+      if (looked.length) { out.push("", "CLICKED INTO BUT LEFT AS SHOWN"); out = out.concat(looked); }
+      out.push("", "ESTIMATE ON SCREEN", document.querySelector("#netbox .label").textContent + ": " + document.getElementById("net").textContent);
+      return { key: out.join("\n"), text: ["Time on page: " + minutes(activeSeconds()) + " active, " +
+        minutes(Math.round((Date.now() - started) / 1000)) + " in total"].concat(out).join("\n").slice(0, 5900) };
+    }
+
+    function report(leaving){
+      if (sent || navigator.globalPrivacyControl || !detailsOk()) { return; }
+      var s = summary();
+      if (!leaving && s.key === lastSignature) { return; }
+      lastSignature = s.key;
+      var body = new URLSearchParams();
+      body.set("visit", visitId); body.set("roi_name", nameEl.value.trim()); body.set("email", emailEl.value.trim());
+      body.set("website", document.getElementById("website").value); body.set("roi_summary", s.text);
+      try {
+        if (!(navigator.sendBeacon && navigator.sendBeacon(PROGRESS, body))) {
+          fetch(PROGRESS, { method: "POST", body: body, keepalive: true }).catch(function(){});
+        }
+      } catch (e) { /* never get in the visitor's way */ }
+    }
+    function quietSoon(){ clearTimeout(quietTimer); quietTimer = setTimeout(function(){ report(false); }, 60000); }
+
+    document.querySelector("main").addEventListener("focusin", function(e){
+      if (Array.prototype.indexOf.call(fields, e.target) !== -1) { addOnce(touched, e.target); }
+    });
+    document.querySelector("main").addEventListener("input", quietSoon);
+    document.querySelector("main").addEventListener("change", quietSoon);
+    document.querySelector("main").addEventListener("click", function(e){
+      var el = e.target.closest ? e.target.closest("button, a") : null;
+      if (!el) { return; }
+      if (el.classList.contains("acc-btn")) { addOnce(actions, "accuracy buttons"); quietSoon(); }
+      else if (el.id === "talk") { addOnce(actions, "Talk to us"); report(false); }
+      else if (/window\.print/.test(el.getAttribute("onclick") || "")) { addOnce(actions, "Save or print"); report(false); }
+    });
+    window.addEventListener("beforeprint", function(){ addOnce(actions, "Save or print"); });
+    document.addEventListener("visibilitychange", function(){
+      if (document.hidden) {
+        if (visibleSince) { activeMs += Date.now() - visibleSince; visibleSince = null; }
+        report(true);
+      } else { visibleSince = Date.now(); }
+    });
+    window.addEventListener("pagehide", function(){ report(true); });
+
+    [nameEl, emailEl].forEach(function(el){ el.addEventListener("input", quietSoon); });
     [nameEl, emailEl].forEach(function(el){ el.addEventListener("input", function(){ el.classList.remove("bad"); document.getElementById(el === nameEl ? "err-name" : "err-email").hidden = true; }); });
   })();
 
